@@ -1,0 +1,619 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>文字体检报告</title>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <style>
+    :root {
+      --bg:        #070c18;
+      --surface:   #0b1220;
+      --panel:     #0e1828;
+      --border:    rgba(0, 160, 220, 0.18);
+      --accent:    #00c8f0;
+      --dim:       #4a6a88;
+      --text:      #c5dff5;
+      --verb:      #ff5a5a;
+      --adj:       #4ac8ff;
+      --dial:      #4dff8a;
+      --other-fg:  rgba(130,160,200,0.55);
+      --other-bg:  rgba(20,35,65,0.6);
+    }
+
+    *, *::before, *::after { box-sizing: border-box; margin: 0; padding: 0; }
+
+    body {
+      background: var(--bg);
+      color: var(--text);
+      font-family: 'PingFang SC', 'Microsoft YaHei', 'Noto Sans SC', sans-serif;
+      min-height: 100vh;
+    }
+
+    /* subtle scanline overlay */
+    body::after {
+      content: '';
+      position: fixed; inset: 0;
+      background: repeating-linear-gradient(
+        0deg, transparent, transparent 3px,
+        rgba(0,0,0,0.04) 3px, rgba(0,0,0,0.04) 4px
+      );
+      pointer-events: none;
+      z-index: 9999;
+    }
+
+    /* ── Header ── */
+    header {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 1.1rem 2rem;
+      display: flex; align-items: center; justify-content: space-between;
+      flex-wrap: wrap; gap: 0.75rem;
+    }
+    .logo { display: flex; align-items: baseline; gap: 1rem; }
+    .logo h1 {
+      font-size: 1.35rem; font-weight: 300;
+      color: var(--accent); letter-spacing: 0.35em;
+    }
+    .logo span { font-size: 0.7rem; color: var(--dim); letter-spacing: 0.15em; }
+
+    /* ── Legend bar ── */
+    .legend-bar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 0.55rem 2rem;
+      display: flex; justify-content: center; gap: 2rem; flex-wrap: wrap;
+    }
+    .lg-item { display: flex; align-items: center; gap: 0.4rem; font-size: 0.72rem; color: var(--dim); }
+    .lg-dot  { width: 11px; height: 11px; border-radius: 2px; }
+
+    /* ── Compare grid ── */
+    .compare {
+      display: grid;
+      grid-template-columns: 1fr 1fr;
+      border-top: none;
+    }
+    .panel {
+      padding: 1.4rem 1.6rem;
+      border-right: 1px solid var(--border);
+    }
+    .panel:last-child { border-right: none; }
+
+    /* ── Panel header ── */
+    .ph {
+      text-align: center;
+      margin-bottom: 1.6rem;
+      padding-bottom: 1rem;
+      border-bottom: 1px solid var(--border);
+    }
+    .ph-type {
+      font-size: 0.62rem; letter-spacing: 0.3em;
+      color: var(--accent); margin-bottom: 0.35rem;
+    }
+    .ph-title { font-size: 1rem; font-weight: 400; }
+    .ph .btn  { margin-top: 0.65rem; }
+
+    /* ── Section ── */
+    .sec { margin-bottom: 1.8rem; }
+    .sec-title {
+      font-size: 0.62rem; letter-spacing: 0.28em; color: var(--dim);
+      text-transform: uppercase;
+      display: flex; align-items: center; gap: 0.7rem;
+      margin-bottom: 0.8rem;
+    }
+    .sec-title::before, .sec-title::after {
+      content: ''; flex: 1; height: 1px; background: var(--border);
+    }
+
+    /* ── Charts ── */
+    .bar-wrap   { height: 155px; position: relative; }
+    .radar-wrap { height: 215px; max-width: 240px; margin: 0 auto; position: relative; }
+
+    /* ── Color spectrum ── */
+    /* Strip: proportional solid color blocks */
+    .strip-wrap {
+      height: 18px;
+      display: flex;
+      border-radius: 3px; overflow: hidden;
+      margin-bottom: 6px;
+    }
+    .strip-seg { height: 100%; flex-shrink: 0; }
+    .strip-seg.verb     { background: var(--verb); opacity: 0.85; }
+    .strip-seg.adjective{ background: var(--adj);  opacity: 0.85; }
+    .strip-seg.dialogue { background: var(--dial); opacity: 0.85; }
+    .strip-seg.other    { background: var(--other-bg); opacity: 1; }
+
+    /* Chips: scrollable word-chip area */
+    .chips-wrap {
+      display: flex; flex-wrap: wrap; gap: 3px;
+      max-height: 110px; overflow-y: auto;
+      padding: 6px;
+      background: rgba(0,0,0,0.2);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+    }
+    .chips-wrap::-webkit-scrollbar { width: 4px; }
+    .chips-wrap::-webkit-scrollbar-thumb { background: var(--border); border-radius: 2px; }
+
+    .chip {
+      display: inline-flex; align-items: center;
+      padding: 2px 5px; border-radius: 3px;
+      font-size: 0.72rem; line-height: 1.4;
+      cursor: default;
+      transition: transform .12s, box-shadow .12s;
+    }
+    .chip:hover { transform: scale(1.12); z-index: 10; box-shadow: 0 2px 8px rgba(0,0,0,.6); }
+    .chip.verb      { background: rgba(255,90,90,.2);  color: var(--verb); border: 1px solid rgba(255,90,90,.35); }
+    .chip.adjective { background: rgba(74,200,255,.15); color: var(--adj);  border: 1px solid rgba(74,200,255,.3); }
+    .chip.dialogue  { background: rgba(77,255,138,.15); color: var(--dial); border: 1px solid rgba(77,255,138,.3); }
+    .chip.other     { background: var(--other-bg); color: var(--other-fg); border: 1px solid rgba(50,80,130,.25); }
+
+    /* ── Buttons ── */
+    .btn {
+      display: inline-block;
+      background: transparent;
+      border: 1px solid var(--accent);
+      color: var(--accent);
+      padding: 0.35rem 0.9rem;
+      cursor: pointer;
+      font-size: 0.75rem;
+      letter-spacing: 0.1em;
+      border-radius: 2px;
+      transition: background .18s, color .18s;
+    }
+    .btn:hover { background: var(--accent); color: var(--bg); }
+    .btn.primary { background: var(--accent); color: var(--bg); }
+    .btn.primary:hover { opacity: 0.85; }
+
+    /* ── Modal ── */
+    .modal-overlay {
+      display: none; position: fixed; inset: 0;
+      background: rgba(0,0,0,.82);
+      z-index: 1000; align-items: center; justify-content: center;
+    }
+    .modal-overlay.active { display: flex; }
+    .modal {
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      width: min(720px, 92vw);
+      max-height: 86vh;
+      display: flex; flex-direction: column;
+    }
+    .modal-hd {
+      padding: 0.9rem 1.4rem;
+      border-bottom: 1px solid var(--border);
+      display: flex; align-items: center; justify-content: space-between;
+    }
+    .modal-hd-title { font-size: 0.82rem; color: var(--accent); letter-spacing: 0.1em; }
+    .modal-close {
+      background: transparent; border: none;
+      color: var(--dim); font-size: 1.3rem; cursor: pointer; padding: 0 .4rem;
+    }
+    .modal-close:hover { color: var(--text); }
+    .modal-body { padding: 1rem 1.4rem; overflow-y: auto; flex: 1; }
+    .modal-ft {
+      padding: 0.9rem 1.4rem;
+      border-top: 1px solid var(--border);
+      display: flex; justify-content: flex-end; gap: 0.6rem;
+    }
+    textarea.jed {
+      width: 100%; height: 340px;
+      background: var(--bg);
+      border: 1px solid var(--border);
+      color: #80c8ff;
+      font-family: 'Fira Code', 'Consolas', monospace;
+      font-size: 0.75rem;
+      padding: 0.75rem; resize: vertical; outline: none; border-radius: 2px;
+      line-height: 1.6;
+    }
+    .hint {
+      margin-top: 0.75rem; font-size: 0.7rem; color: var(--dim); line-height: 1.7;
+    }
+    .hint code { color: #70a8d0; }
+    .err { color: #ff7070; font-size: 0.72rem; margin-top: 0.4rem; display: none; }
+
+    /* ── Responsive ── */
+    @media (max-width: 700px) {
+      .compare { grid-template-columns: 1fr; }
+      .panel { border-right: none; border-bottom: 1px solid var(--border); }
+    }
+  </style>
+</head>
+<body>
+
+<!-- ======== Header ======== -->
+<header>
+  <div class="logo">
+    <h1>文字体检报告</h1>
+    <span>TEXT DIAGNOSTIC · COMPARE MODE</span>
+  </div>
+</header>
+
+<!-- ======== Legend ======== -->
+<div class="legend-bar">
+  <div class="lg-item"><div class="lg-dot" style="background:rgba(255,90,90,.8)"></div>动词</div>
+  <div class="lg-item"><div class="lg-dot" style="background:rgba(74,200,255,.8)"></div>形容词</div>
+  <div class="lg-item"><div class="lg-dot" style="background:rgba(77,255,138,.8)"></div>对话</div>
+  <div class="lg-item"><div class="lg-dot" style="background:rgba(20,35,65,.9);border:1px solid rgba(50,80,130,.5)"></div>其他词语</div>
+</div>
+
+<!-- ======== Comparison panels ======== -->
+<div class="compare">
+
+  <!-- Left panel -->
+  <div class="panel">
+    <div class="ph">
+      <div class="ph-type" id="lbl-left">SAMPLE A · 学生习作</div>
+      <div class="ph-title" id="ttl-left">《游公园》</div>
+      <button class="btn" onclick="openModal('left')">编辑数据</button>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">句子节奏</div>
+      <div class="bar-wrap"><canvas id="bar-left"></canvas></div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">五感雷达</div>
+      <div class="radar-wrap"><canvas id="radar-left"></canvas></div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">词语色谱</div>
+      <div class="strip-wrap" id="strip-left"></div>
+      <div class="chips-wrap" id="chips-left"></div>
+    </div>
+  </div>
+
+  <!-- Right panel -->
+  <div class="panel">
+    <div class="ph">
+      <div class="ph-type" id="lbl-right">SAMPLE B · 课文原文</div>
+      <div class="ph-title" id="ttl-right">朱自清《荷塘月色》节选</div>
+      <button class="btn" onclick="openModal('right')">编辑数据</button>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">句子节奏</div>
+      <div class="bar-wrap"><canvas id="bar-right"></canvas></div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">五感雷达</div>
+      <div class="radar-wrap"><canvas id="radar-right"></canvas></div>
+    </div>
+
+    <div class="sec">
+      <div class="sec-title">词语色谱</div>
+      <div class="strip-wrap" id="strip-right"></div>
+      <div class="chips-wrap" id="chips-right"></div>
+    </div>
+  </div>
+
+</div><!-- /compare -->
+
+<!-- ======== Edit Modal ======== -->
+<div class="modal-overlay" id="modal">
+  <div class="modal">
+    <div class="modal-hd">
+      <span class="modal-hd-title" id="modal-title">编辑数据</span>
+      <button class="modal-close" onclick="closeModal()">×</button>
+    </div>
+    <div class="modal-body">
+      <textarea class="jed" id="jed" spellcheck="false"></textarea>
+      <div class="err" id="err">JSON 格式有误，请检查后重试。</div>
+      <div class="hint">
+        <strong style="color:#6a8aaa">数据字段说明：</strong><br>
+        · <code>title</code> — 标题文字<br>
+        · <code>label</code> — 面板标签（如 <code>"SAMPLE A · 学生习作"</code>）<br>
+        · <code>sentences</code> — 句子数组，每项含 <code>text</code>（句子文本）和 <code>length</code>（字符数，用于节奏图）<br>
+        · <code>senses</code> — 五感评分 0–100，字段：<code>visual</code> 视觉、<code>auditory</code> 听觉、<code>smell</code> 嗅觉、<code>touch</code> 触觉、<code>taste</code> 味觉<br>
+        · <code>words</code> — 词语数组，每项含 <code>text</code>（词语）和 <code>type</code>（<code>verb</code> / <code>adjective</code> / <code>dialogue</code> / <code>other</code>）
+      </div>
+    </div>
+    <div class="modal-ft">
+      <button class="btn" onclick="closeModal()">取消</button>
+      <button class="btn primary" onclick="applyData()">应用</button>
+    </div>
+  </div>
+</div>
+
+<script>
+/* ================================================================
+   Sample data
+   ================================================================ */
+const DEMO = {
+  left: {
+    title: "《游公园》（学生习作）",
+    label: "SAMPLE A · 学生习作",
+    sentences: [
+      { text: "今天我去公园玩了。",     length: 9  },
+      { text: "公园很大。",             length: 5  },
+      { text: "里面有很多花。",         length: 7  },
+      { text: "花是红色的。",           length: 6  },
+      { text: "也有黄色的花。",         length: 7  },
+      { text: "还有绿色的草坪。",       length: 8  },
+      { text: "我很开心。",             length: 5  },
+      { text: "我拍了很多照片。",       length: 8  },
+      { text: "回家以后我很累。",       length: 8  },
+      { text: "今天真是开心的一天。",   length: 10 }
+    ],
+    senses: { visual: 32, auditory: 6, smell: 5, touch: 7, taste: 4 },
+    words: [
+      {text:"今天",type:"other"},{text:"我",type:"other"},{text:"去",type:"verb"},
+      {text:"公园",type:"other"},{text:"玩",type:"verb"},{text:"了",type:"other"},
+      {text:"公园",type:"other"},{text:"很",type:"other"},{text:"大",type:"adjective"},
+      {text:"里面",type:"other"},{text:"有",type:"verb"},{text:"很多",type:"adjective"},
+      {text:"花",type:"other"},{text:"花",type:"other"},{text:"是",type:"verb"},
+      {text:"红色",type:"adjective"},{text:"的",type:"other"},{text:"也",type:"other"},
+      {text:"有",type:"verb"},{text:"黄色",type:"adjective"},{text:"的",type:"other"},
+      {text:"花",type:"other"},{text:"还",type:"other"},{text:"有",type:"verb"},
+      {text:"绿色",type:"adjective"},{text:"的",type:"other"},{text:"草坪",type:"other"},
+      {text:"我",type:"other"},{text:"很",type:"other"},{text:"开心",type:"adjective"},
+      {text:"我",type:"other"},{text:"拍",type:"verb"},{text:"了",type:"other"},
+      {text:"很多",type:"adjective"},{text:"照片",type:"other"},{text:"回家",type:"verb"},
+      {text:"以后",type:"other"},{text:"我",type:"other"},{text:"很",type:"other"},
+      {text:"累",type:"adjective"},{text:"今天",type:"other"},{text:"真是",type:"other"},
+      {text:"开心",type:"adjective"},{text:"的",type:"other"},{text:"一天",type:"other"}
+    ]
+  },
+
+  right: {
+    title: "朱自清《荷塘月色》节选",
+    label: "SAMPLE B · 课文原文",
+    sentences: [
+      { text: "曲曲折折的荷塘上面，弥望的是田田的叶子。",                               length: 22 },
+      { text: "叶子出水很高，像亭亭的舞女的裙。",                                       length: 16 },
+      { text: "层层的叶子中间，零星地点缀着些白花，有袅娜地开着的，有羞涩地打着朵儿的。", length: 40 },
+      { text: "正如一粒粒的明珠，又如碧天里的星星，又如刚出浴的美人。",                 length: 28 },
+      { text: "微风过处，送来缕缕清香，仿佛远处高楼上渺茫的歌声似的。",                 length: 28 },
+      { text: "这时候叶子与花也有一丝的颤动，像闪电般，霎时传过荷塘的那边去了。",       length: 34 },
+      { text: "叶子本是肩并肩密密地挨着，这便宛然有了一道凝碧的波痕。",               length: 28 }
+    ],
+    senses: { visual: 88, auditory: 60, smell: 72, touch: 52, taste: 16 },
+    words: [
+      {text:"曲曲折折",type:"adjective"},{text:"的",type:"other"},{text:"荷塘",type:"other"},
+      {text:"上面",type:"other"},{text:"弥望",type:"verb"},{text:"的",type:"other"},
+      {text:"是",type:"verb"},{text:"田田",type:"adjective"},{text:"的",type:"other"},
+      {text:"叶子",type:"other"},{text:"叶子",type:"other"},{text:"出水",type:"verb"},
+      {text:"很",type:"other"},{text:"高",type:"adjective"},{text:"像",type:"verb"},
+      {text:"亭亭",type:"adjective"},{text:"的",type:"other"},{text:"舞女",type:"other"},
+      {text:"的",type:"other"},{text:"裙",type:"other"},{text:"层层",type:"adjective"},
+      {text:"的",type:"other"},{text:"叶子",type:"other"},{text:"中间",type:"other"},
+      {text:"零星",type:"adjective"},{text:"地",type:"other"},{text:"点缀",type:"verb"},
+      {text:"着",type:"other"},{text:"些",type:"other"},{text:"白花",type:"other"},
+      {text:"有",type:"verb"},{text:"袅娜",type:"adjective"},{text:"地",type:"other"},
+      {text:"开着",type:"verb"},{text:"的",type:"other"},{text:"有",type:"verb"},
+      {text:"羞涩",type:"adjective"},{text:"地",type:"other"},{text:"打着",type:"verb"},
+      {text:"朵儿",type:"other"},{text:"的",type:"other"},{text:"正如",type:"verb"},
+      {text:"一粒粒",type:"adjective"},{text:"的",type:"other"},{text:"明珠",type:"other"},
+      {text:"又如",type:"verb"},{text:"碧",type:"adjective"},{text:"天里",type:"other"},
+      {text:"的",type:"other"},{text:"星星",type:"other"},{text:"又如",type:"verb"},
+      {text:"刚出浴",type:"verb"},{text:"的",type:"other"},{text:"美人",type:"other"},
+      {text:"微风",type:"other"},{text:"过处",type:"other"},{text:"送来",type:"verb"},
+      {text:"缕缕",type:"adjective"},{text:"清香",type:"other"},{text:"仿佛",type:"other"},
+      {text:"远处",type:"other"},{text:"高楼",type:"other"},{text:"上",type:"other"},
+      {text:"渺茫",type:"adjective"},{text:"的",type:"other"},{text:"歌声",type:"other"},
+      {text:"似的",type:"other"},{text:"这时候",type:"other"},{text:"叶子",type:"other"},
+      {text:"与",type:"other"},{text:"花",type:"other"},{text:"也",type:"other"},
+      {text:"有",type:"verb"},{text:"一丝",type:"other"},{text:"颤动",type:"verb"},
+      {text:"像",type:"verb"},{text:"闪电",type:"other"},{text:"般",type:"other"},
+      {text:"霎时",type:"adjective"},{text:"传过",type:"verb"},{text:"荷塘",type:"other"},
+      {text:"那边",type:"other"},{text:"去",type:"verb"},{text:"了",type:"other"},
+      {text:"叶子",type:"other"},{text:"本是",type:"verb"},{text:"肩并肩",type:"adjective"},
+      {text:"密密",type:"adjective"},{text:"地",type:"other"},{text:"挨着",type:"verb"},
+      {text:"这",type:"other"},{text:"便",type:"other"},{text:"宛然",type:"adjective"},
+      {text:"有",type:"verb"},{text:"了",type:"other"},{text:"一道",type:"other"},
+      {text:"凝碧",type:"adjective"},{text:"的",type:"other"},{text:"波痕",type:"other"}
+    ]
+  }
+};
+
+/* ================================================================
+   State & chart instances
+   ================================================================ */
+const state = JSON.parse(JSON.stringify(DEMO));   // deep copy
+const charts = {};   // { barLeft, radarLeft, barRight, radarRight }
+let editingPanel = null;
+
+/* ================================================================
+   Chart.js global defaults
+   ================================================================ */
+Chart.defaults.color = '#4a6a88';
+Chart.defaults.borderColor = 'rgba(0,130,180,0.12)';
+
+/* ================================================================
+   Render: bar chart (sentence rhythm)
+   ================================================================ */
+function renderBar(side, sentences) {
+  const key = 'bar' + cap(side);
+  if (charts[key]) charts[key].destroy();
+
+  const ctx = document.getElementById('bar-' + side).getContext('2d');
+  charts[key] = new Chart(ctx, {
+    type: 'bar',
+    data: {
+      labels: sentences.map((_, i) => 'S' + (i + 1)),
+      datasets: [{
+        data: sentences.map(s => s.length),
+        backgroundColor: sentences.map(s =>
+          `rgba(0, ${clamp(140 + s.length * 3, 140, 240)}, 255, 0.45)`
+        ),
+        borderColor:  'rgba(0, 200, 255, 0.7)',
+        borderWidth:  1,
+        borderRadius: 2,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          callbacks: {
+            title: items => sentences[items[0].dataIndex].text,
+            label: item  => '字符数：' + item.raw
+          },
+          backgroundColor: 'rgba(4,12,28,.92)',
+          titleColor: '#90c8ff', bodyColor: '#5a7a9a',
+          borderColor: 'rgba(0,150,200,.3)', borderWidth: 1,
+          padding: 10, titleFont: { size: 12 }
+        }
+      },
+      scales: {
+        y: {
+          beginAtZero: true,
+          grid:  { color: 'rgba(0,140,200,.1)' },
+          ticks: { color: '#3a5a78', font: { size: 10 } }
+        },
+        x: {
+          grid:  { display: false },
+          ticks: { color: '#3a5a78', font: { size: 10 } }
+        }
+      }
+    }
+  });
+}
+
+/* ================================================================
+   Render: radar chart (five senses)
+   ================================================================ */
+function renderRadar(side, senses) {
+  const key = 'radar' + cap(side);
+  if (charts[key]) charts[key].destroy();
+
+  const ctx = document.getElementById('radar-' + side).getContext('2d');
+  charts[key] = new Chart(ctx, {
+    type: 'radar',
+    data: {
+      labels: ['视觉', '听觉', '嗅觉', '触觉', '味觉'],
+      datasets: [{
+        data: [senses.visual, senses.auditory, senses.smell, senses.touch, senses.taste],
+        backgroundColor:    'rgba(0, 200, 255, 0.08)',
+        borderColor:        'rgba(0, 200, 255, 0.75)',
+        borderWidth:        1.5,
+        pointBackgroundColor: '#00c8f0',
+        pointBorderColor:   'transparent',
+        pointRadius:        4,
+        pointHoverRadius:   6,
+      }]
+    },
+    options: {
+      responsive: true,
+      maintainAspectRatio: false,
+      plugins: {
+        legend: { display: false },
+        tooltip: {
+          backgroundColor: 'rgba(4,12,28,.92)',
+          titleColor: '#90c8ff', bodyColor: '#5a7a9a',
+          borderColor: 'rgba(0,150,200,.3)', borderWidth: 1,
+        }
+      },
+      scales: {
+        r: {
+          min: 0, max: 100,
+          ticks: { display: false, stepSize: 25 },
+          grid:        { color: 'rgba(0,140,200,.15)' },
+          angleLines:  { color: 'rgba(0,140,200,.2)'  },
+          pointLabels: { color: '#6080a0', font: { size: 11 } }
+        }
+      }
+    }
+  });
+}
+
+/* ================================================================
+   Render: color spectrum (strip + chips)
+   ================================================================ */
+function renderSpectrum(side, words) {
+  const totalChars = words.reduce((n, w) => n + w.text.length, 0) || 1;
+
+  // -- solid strip (proportional width) --
+  const strip = document.getElementById('strip-' + side);
+  strip.innerHTML = '';
+  words.forEach(w => {
+    const seg = document.createElement('div');
+    seg.className = 'strip-seg ' + w.type;
+    seg.style.width  = (w.text.length / totalChars * 100).toFixed(3) + '%';
+    seg.style.minWidth = '1px';
+    seg.title = w.text + ' · ' + typeLabel(w.type);
+    strip.appendChild(seg);
+  });
+
+  // -- word chips --
+  const chips = document.getElementById('chips-' + side);
+  chips.innerHTML = '';
+  words.forEach(w => {
+    const chip = document.createElement('span');
+    chip.className = 'chip ' + w.type;
+    chip.textContent = w.text;
+    chip.title = typeLabel(w.type);
+    chips.appendChild(chip);
+  });
+}
+
+/* ================================================================
+   Render a full panel
+   ================================================================ */
+function renderPanel(side) {
+  const d = state[side];
+  document.getElementById('lbl-' + side).textContent = d.label  || '';
+  document.getElementById('ttl-' + side).textContent = d.title  || '';
+  renderBar(side, d.sentences);
+  renderRadar(side, d.senses);
+  renderSpectrum(side, d.words);
+}
+
+/* ================================================================
+   Modal logic
+   ================================================================ */
+function openModal(side) {
+  editingPanel = side;
+  document.getElementById('modal-title').textContent =
+    '编辑数据 — ' + (side === 'left' ? '左侧（学生作文）' : '右侧（课文原文）');
+  document.getElementById('jed').value = JSON.stringify(state[side], null, 2);
+  document.getElementById('err').style.display = 'none';
+  document.getElementById('modal').classList.add('active');
+}
+
+function closeModal() {
+  document.getElementById('modal').classList.remove('active');
+  editingPanel = null;
+}
+
+function applyData() {
+  const raw = document.getElementById('jed').value;
+  const err = document.getElementById('err');
+  try {
+    const parsed = JSON.parse(raw);
+    state[editingPanel] = parsed;
+    renderPanel(editingPanel);
+    closeModal();
+  } catch (e) {
+    err.style.display = 'block';
+  }
+}
+
+// click backdrop to close
+document.getElementById('modal').addEventListener('click', e => {
+  if (e.target === e.currentTarget) closeModal();
+});
+
+/* ================================================================
+   Helpers
+   ================================================================ */
+function cap(s) { return s.charAt(0).toUpperCase() + s.slice(1); }
+function clamp(v, lo, hi) { return Math.min(Math.max(v, lo), hi); }
+function typeLabel(t) {
+  return { verb:'动词', adjective:'形容词', dialogue:'对话', other:'其他' }[t] || t;
+}
+
+/* ================================================================
+   Boot
+   ================================================================ */
+renderPanel('left');
+renderPanel('right');
+</script>
+</body>
+</html>
